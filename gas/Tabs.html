@@ -551,6 +551,109 @@ App.registerTab({
   }
 });
 
+/* ── v55: M/S 변동 분석 (서버 flowMs) — 비교 기준 → 기준일
+ *  ① 운용사별: NAV 증감 = 설정액 + 평가 증감, M/S 변동 = 자금 효과 + 평가 효과
+ *  ② 상품군별(대표지수·신규상장·금리·단기자금형·코스닥150·그 외): 자기 몫 대비 기여 — 운용사 합 = M/S 변동
+ *  ③ 운용사별 ETF: NAV 증감 상위 + 나머지 + 합계, M/S 기여 하위(끌어내린 종목)
+ *  ETF M/S 기여 = (NAV 증감 − 비교 기준 NAV × 시장 증가율) ÷ 기준일 시장 NAV (운용사 안 ETF 합 = 운용사 M/S 변동)
+ *  자금 효과 = (설정액 − 비교 기준 NAV × 시장 설정률) ÷ 기준일 시장 NAV · 평가 효과 = (평가 증감 − 비교 기준 NAV × 시장 평가율) ÷ 기준일 시장 NAV
+ *  상품군 기여(자기 몫 대비) = (상품군 NAV₁ ÷ 시장 NAV₁ − 상품군 NAV₀ ÷ 시장 NAV₀) − 비교 기준 M/S × 그 상품군의 시장 비중 변동 */
+const MS_DIST = '※ 분배금: 이 화면의 설정액은 설정 − 해지(좌수 증감)이며, 분배금 지급은 평가 증감에 들어 있음 — 분배금을 설정액에서 빼는 자료(펀드평가사·운용사 월간 자료 등)보다 설정액이 분배금만큼 크고, 월배당·커버드콜 상품은 평가 증감이 분배금만큼 낮게 나타남';
+const MS_CAT_DEF = ['<b>대표지수</b>: KOSPI200·S&P500·나스닥100 추종 상품 + 같은 지수의 레버리지·인버스·커버드콜·채권혼합 등 (비교 기준 이후 상장 포함, 200 IT 같은 섹터 지수 제외)',
+  '<b>신규상장</b>: 비교 기준 이후 상장한 상품(대표지수 제외)', '<b>금리·단기자금형</b>: CD·KOFR·SOFR 금리, 머니마켓, 단기채·전단채 등', '<b>그 외</b>: 나머지 기존 상품(기간 중 상장폐지 포함)', '상품군은 종목명으로 분류함'];
+function msModel(A, d) {
+  const U = d.unit || 1e8, x = v => (+v || 0) * U, mk = d.mkt.map(x), N0 = mk[0], N1 = mk[1], FM = mk[2], VM = N1 - N0 - FM;
+  const g = N0 ? (N1 - N0) / N0 : 0, gf = N0 ? FM / N0 : 0, gv = N0 ? VM / N0 : 0, P = v => N1 ? v / N1 * 100 : 0;
+  const cats = d.cats, cm = d.catMkt.map(a => a.map(x)), w0 = cm.map(a => N0 ? a[0] / N0 : 0), w1 = cm.map(a => N1 ? a[1] / N1 : 0);
+  const etf = r => { const n0 = x(r[4]), n1 = x(r[5]), f = x(r[6]), dd = n1 - n0, v = dd - f;
+    return { code: r[0], name: r[1], type: r[2], ci: r[3], cat: cats[r[3]], n0, n1, d: dd, f, v, ld: r[7] || '', ix: r[8] || '', ms: P(dd - g * n0), mf: P(f - gf * n0), mv: P(v - gv * n0) }; };
+  const tops = {};
+  d.tops.forEach(t => {
+    const n0 = x(t.n0), n1 = x(t.n1), f = x(t.f), v = n1 - n0 - f, s0 = N0 ? n0 / N0 : 0, s1 = N1 ? n1 / N1 : 0;
+    const cat = t.cat.map((a, i) => { const c0 = x(a[0]), c1 = x(a[1]), abs = (N1 ? c1 / N1 : 0) - (N0 ? c0 / N0 : 0);
+      return { n0: c0, n1: c1, f: x(a[2]), abs: abs * 100, rel: (abs - s0 * (w1[i] - w0[i])) * 100, sh0: cm[i][0] ? c0 / cm[i][0] * 100 : null, sh1: cm[i][1] ? c1 / cm[i][1] * 100 : null }; });
+    const e = d.etf[t.top] || {};
+    tops[t.top] = { top: t.top, n0, n1, d: n1 - n0, f, v, n: t.n, s0: s0 * 100, s1: s1 * 100, dms: (s1 - s0) * 100, fe: P(f - s0 * FM), ve: P(v - s0 * VM), cat, up: (e.up || []).map(etf), dn: (e.dn || []).map(etf) };
+  });
+  const big = t => t.cat.map((c, i) => ({ c: cats[i], v: c.rel })).sort((a, b) => Math.abs(b.v) - Math.abs(a.v))[0];
+  return { N0, N1, FM, VM, g, gf, gv, cats, cm, w0, w1, tops, big };
+}
+App.registerTab({
+  id: 'msx', narrow: true, label: 'M/S 변동 분석', title: 'M/S 변동 분석 — 설정액·평가, 상품군, ETF', controls: ['date', 'ref'], action: 'flowMs', params: s => ({ date: s.date, ref: s.ref }),
+  render(d, root, A) {
+    if (!d.ready) { A.div(root, 'empty', flowWait(d)); return; }
+    if (d.empty || !d.mkt) { A.div(root, 'empty', '비교 기준 시점의 자료가 없음 — 다른 비교 기준을 선택'); return; }
+    const M = msModel(A, d), RL = A.refLabel(d), per = `${RL} ${dlabel(d.ref.py)} → 기준일 ${dlabel(d.date)}`;
+    const p2 = v => v === null || v === undefined || isNaN(v) ? '-' : A.pct(v, 2).replace('%', '%p'), c2 = v => v < -0.005 ? 'neg' : '';
+    const pr = v => A.pct(v * 100, 1);
+    const rk = RANKED(k => M.tops[k] && M.tops[k].n1).filter(k => M.tops[k]);
+
+    // ① 운용사별 M/S 변동 = 자금 효과 + 평가 효과
+    const s1 = A.section(root, '운용사별 M/S 변동 — 자금 효과·평가 효과', [per, 'NAV 증감 = 설정액(자금 유출입) + 평가 증감', 'M/S 변동 = 자금 효과 + 평가 효과']);
+    const G1 = 'NAV(조원)', G2 = 'NAV 증감 구성(조원)', G3 = 'M/S', G4 = 'M/S 변동 요인(%p)';
+    A.div(s1, '', A.table(rk.map(k => M.tops[k]), [
+      { h: '운용사', f: r => A.sw(r.top) + r.top, l: 1 },
+      { h: RL, g: G1, f: r => A.eok(r.n0) }, { h: '기준일', g: G1, f: r => A.eok(r.n1) }, { h: '증감', g: G1, f: r => A.signed(r.d), cls: r => A.cls(r.d) },
+      { h: '설정액', g: G2, f: r => A.signed(r.f), cls: r => A.cls(r.f) }, { h: '평가 증감', g: G2, f: r => A.signed(r.v), cls: r => A.cls(r.v) },
+      { h: RL, g: G3, f: r => A.share(r.s0, 2) }, { h: '기준일', g: G3, f: r => A.share(r.s1, 2) }, { h: '변동(%p)', g: G3, f: r => p2(r.dms), cls: r => c2(r.dms) },
+      { h: '자금 효과', g: G4, f: r => p2(r.fe), cls: r => c2(r.fe) }, { h: '평가 효과', g: G4, f: r => p2(r.ve), cls: r => c2(r.ve) }
+    ], { compact: true, tools: false, attr: r => `data-top="${r.top}"`,
+      total: { '운용사': '시장 전체', [G1 + '|' + RL]: A.eok(M.N0), [G1 + '|기준일']: A.eok(M.N1), [G1 + '|증감']: A.signed(M.N1 - M.N0), [G2 + '|설정액']: A.signed(M.FM), [G2 + '|평가 증감']: A.signed(M.VM),
+        [G3 + '|' + RL]: '100.00%', [G3 + '|기준일']: '100.00%' } }));
+    A.note(s1, [`시장: NAV ${pr(M.g)} = 설정액 ${pr(M.gf)} + 평가 증감 ${pr(M.gv)} (${RL} NAV 대비)`,
+      `<b>자금 효과</b>: (운용사 설정액 − ${RL} NAV × 시장 설정률 ${pr(M.gf)}) ÷ 기준일 시장 NAV — 시장 평균보다 자금을 더 받으면 플러스`,
+      `<b>평가 효과</b>: (운용사 평가 증감 − ${RL} NAV × 시장 평가율 ${pr(M.gv)}) ÷ 기준일 시장 NAV — 보유 상품의 가격 변동이 시장 평균보다 좋으면 플러스`]
+      .concat(FLOW_DEF.slice(0, 3)).concat([MS_DIST]));
+
+    // ② 상품군별
+    const s2 = A.section(root, '상품군별 M/S 기여', ['상품군마다 운용사가 자기 몫(비교 기준 M/S)보다 더 가져가면 플러스, 덜 가져가면 마이너스', '운용사별로 상품군 기여를 모두 더하면 M/S 변동과 같음']);
+    A.sub(s2, '시장 — 상품군별 NAV·비중·설정액');
+    const CR = M.cats.map((c, i) => ({ c, i, n0: M.cm[i][0], n1: M.cm[i][1], f: M.cm[i][2], w0: M.w0[i] * 100, w1: M.w1[i] * 100 }));
+    const H1 = 'NAV(조원)', H2 = '시장 내 비중', H3 = '설정액';
+    A.div(s2, '', A.table(CR, [
+      { h: '상품군', f: r => r.c, l: 1 },
+      { h: RL, g: H1, f: r => A.eok(r.n0) }, { h: '기준일', g: H1, f: r => A.eok(r.n1) }, { h: '증감률', g: H1, f: r => r.n0 ? A.pct((r.n1 / r.n0 - 1) * 100) : '신규', cls: r => r.n0 ? A.clsP((r.n1 / r.n0 - 1) * 100) : '' },
+      { h: RL, g: H2, f: r => A.share(r.w0) }, { h: '기준일', g: H2, f: r => A.share(r.w1) }, { h: '변동', g: H2, f: r => A.pct(r.w1 - r.w0).replace('%', '%p'), cls: r => A.clsP(r.w1 - r.w0) },
+      { h: '조원', g: H3, f: r => A.signed(r.f), cls: r => A.cls(r.f) }, { h: '시장 설정액 중', g: H3, f: r => M.FM ? A.share(r.f / M.FM * 100) : '-' }
+    ], { compact: true, tools: false, total: { '상품군': '시장 전체', [H1 + '|' + RL]: A.eok(M.N0), [H1 + '|기준일']: A.eok(M.N1), [H1 + '|증감률']: A.pct(M.g * 100), [H2 + '|' + RL]: '100.0%', [H2 + '|기준일']: '100.0%', [H3 + '|조원']: A.signed(M.FM), [H3 + '|시장 설정액 중']: '100.0%' } }));
+    A.sub(s2, '운용사별 — 상품군 기여(%p, 자기 몫 대비)');
+    const sh = (c, i) => c.sh0 === null ? (c.sh1 === null ? '' : `점유 ${A.share(c.sh1)}`) : `점유 ${A.share(c.sh0)}→${A.share(c.sh1)}`;
+    const tip = (t, c, i) => `${t.top} · ${M.cats[i]}: NAV ${A.eok(c.n0)} → ${A.eok(c.n1)}조원, 설정액 ${A.signed(c.f)}조원 / 시장 증가율 대비 기여 ${p2(c.abs)}`;
+    A.div(s2, 'ms-mx', A.table(rk.map(k => M.tops[k]), [{ h: '운용사', f: r => A.sw(r.top) + r.top, l: 1 }, { h: 'M/S 변동', f: r => `<b>${p2(r.dms)}</b>`, cls: r => c2(r.dms) }]
+      .concat(M.cats.map((c, i) => ({ h: c, f: r => `<span title="${tip(r, r.cat[i], i)}">${p2(r.cat[i].rel)}</span><small>${sh(r.cat[i], i)}</small>`, cls: r => c2(r.cat[i].rel) }))),
+      { compact: true, tools: false, attr: r => `data-top="${r.top}"` }));
+    A.note(s2, ['<b>자기 몫 대비 기여</b> = 시장 증가율 대비 기여 − 비교 기준 M/S × 그 상품군의 시장 내 비중 변동 — 상품군이 시장에서 커지거나 작아진 효과를 빼고 운용사 몫만 남김',
+      '칸 아래 작은 글자 = 그 상품군 안 운용사 점유율(NAV 기준) 변화, 신규상장은 기준일 점유율', '칸에 마우스를 올리면 NAV·설정액·시장 증가율 대비 기여 표시'].concat(MS_CAT_DEF));
+
+    // ③ 운용사별 ETF
+    const s3 = A.section(root, '운용사별 ETF 기여', ['NAV 증감 상위 종목과 M/S를 끌어내린 종목', `M/S 기여 = (NAV 증감 − ${RL} NAV × 시장 증가율 ${pr(M.g)}) ÷ 기준일 시장 NAV`, '시장과 같은 속도로 큰 종목은 0, 덜 큰 종목은 마이너스']);
+    const st = A.state.msx = A.state.msx || {}, bar = A.div(s3, 'flow-bar'), body = A.div(s3);
+    if (!st.n) st.n = 5;
+    let sel = M.tops[st.sel] ? st.sel : (M.tops[A.FOCUS] ? A.FOCUS : rk[0]);
+    A.chips(bar, GROUPS().filter(k => M.tops[k]), { hint: '운용사', selected: sel, onSelect: s => { sel = s || (M.tops[A.FOCUS] ? A.FOCUS : rk[0]); st.sel = sel; draw(); } });
+    flowSeg(A, bar, '종목 수', [[5, '5개'], [10, '10개']], st.n, v => { st.n = v; draw(); });
+    const nm = r => `${hdEsc(r.name)}` + (r.ld ? ` <small>신규 ${/^\d{4}-/.test(r.ld) ? r.ld.slice(5) : ''}</small>` : '');
+    const cols = (lab) => [{ h: lab, f: r => r.rest ? r.name : nm(r), l: 1 }, { h: '상품군', f: r => r.rest ? '' : r.cat + (r.ix && r.cat === '대표지수' ? ` <small>${r.ix}</small>` : ''), l: 1 },
+      { h: RL, g: G1, f: r => r.n0 ? A.eok(r.n0) : '-' }, { h: '기준일', g: G1, f: r => r.n1 ? A.eok(r.n1) : '-' }, { h: '증감', g: G1, f: r => A.signed(r.d), cls: r => A.cls(r.d) },
+      { h: '설정액', g: G2, f: r => A.signed(r.f), cls: r => A.cls(r.f) }, { h: '평가 증감', g: G2, f: r => A.signed(r.v), cls: r => A.cls(r.v) },
+      { h: 'M/S 기여(%p)', f: r => p2(r.ms), cls: r => c2(r.ms) }];
+    const draw = () => {
+      body.innerHTML = '';
+      const t = M.tops[sel], n = +st.n || 5; if (!t) return;
+      A.sub(body, `${t.top}: M/S ${A.share(t.s0, 2)} → ${A.share(t.s1, 2)} (${p2(t.dms)}) · NAV ${A.signed(t.d)}조원 = 설정액 ${A.signed(t.f)} + 평가 증감 ${A.signed(t.v)}`);
+      const up = t.up.slice(0, n), S = k => up.reduce((a, r) => a + r[k], 0);
+      const rest = { rest: true, name: `나머지 ${A.num(Math.max(0, t.n - up.filter(r => r.n1 > 0).length))}종목 · 상장폐지 포함`, n0: t.n0 - S('n0'), n1: t.n1 - S('n1'), d: t.d - S('d'), f: t.f - S('f'), v: t.v - S('v'), ms: t.dms - S('ms') };
+      A.div(body, '', A.table(up.concat([rest]), cols(`NAV 증감 상위 ${n}`), { compact: true, tools: false, attr: r => r.rest ? 'class="ms-rest"' : '',
+        total: { [`NAV 증감 상위 ${n}`]: `합계 ${A.num(t.n)}종목`, [G1 + '|' + RL]: A.eok(t.n0), [G1 + '|기준일']: A.eok(t.n1), [G1 + '|증감']: A.signed(t.d), [G2 + '|설정액']: A.signed(t.f), [G2 + '|평가 증감']: A.signed(t.v), 'M/S 기여(%p)': p2(t.dms) } }));
+      const dn = t.dn.filter(r => r.ms < -0.005).slice(0, n);
+      A.sub(body, `${t.top} M/S를 끌어내린 종목 — M/S 기여 하위 ${n}`);
+      if (dn.length) A.div(body, '', A.table(dn, cols('종목명'), { compact: true, tools: false })); else A.div(body, 'empty', 'M/S 기여가 마이너스인 종목 없음');
+      A.note(body, ['합계 종목 수 = 기준일 NAV가 있는 종목, 나머지 = 위 표에 없는 종목 합계(기간 중 상장폐지 종목의 해지 포함)', '신규 = 비교 기준 이후 상장(첫날 순자산 전액을 설정액으로 봄)', '평가 증감에는 분배금 지급이 포함됨(위 운용사별 표 설명 참고)']);
+    };
+    draw();
+  }
+});
+
 /* 3. 유형별 NAV (v24: 폭 제한 · 두 막대를 위아래로 · 히트맵은 유형별 띠 배치, 화면을 그리기 전에 히트맵 자료 요청) */
 /* v51: 유형별 종합표 — '유형별 NAV 및 비중' 표와 v50 '운용사별 유형별 M/S' 표 ①을 하나로 (v50 표 ② 잔고·M/S 변동은 운용사별 NAV 탭과 겹쳐 뺌)
    열 = 전체 · 상품유형 · 국내/해외. 위 = 시장(잔고 · 비교 기준 대비 증감 · 전월 대비 증감 · 시장 내 비중), 아래 = 운용사별 M/S(1~5위 + 기타 소계, 누르면 개별 운용사)
@@ -1206,6 +1309,16 @@ const TAB_HEAD = (() => {
         lines = [`${FOCUS} M/S <b>${A.share(f.ms)}</b>` + (dv === null ? '' : ` (${RL} 대비 ${sg(dv, pp(dv))})`), `상위 5개사 중 ${rank}위` + (ahead ? ` — ${rank - 1}위 ${esc(ahead.mgr)}와 ${(ahead.ms - f.ms).toFixed(1)}%p 차이` : '')]; }
       return { lines, cards: R.map(r => ({ k: esc(r.mgr) + ' M/S', d: DEF.ms + '. ' + DEF.ref, c: A.meta.colors[r.mgr], f: r.mgr === FOCUS, v: U(r.ms.toFixed(1), '%'), b: r.msPy === null || r.msPy === undefined ? null : bd(r.ms - r.msPy, pp(r.ms - r.msPy)),
           l1: `잔고 ${A.eok(r.nav)}조원`, l2: `${RL} 대비 ${sj(r.nav - r.navPy)}` })) };
+    },
+    msx(d) {   // v55: M/S 변동 분석 — 한투 M/S 변동 = 자금 효과 + 평가 효과, 상품군 최대 요인 · 카드 = 운용사별 M/S 변동
+      if (!d.ready || d.empty || !d.mkt) return { lines: [] };
+      const M = msModel(A, d), RL = A.refLabel(d), f = M.tops[FOCUS], p2 = v => (Math.abs(v) < 0.005 ? '0.00' : (v > 0 ? '+' : '') + v.toFixed(2)) + '%p';
+      const lines = [];
+      if (f) { const b = M.big(f); lines.push(`${FOCUS} M/S <b>${A.share(f.s1, 2)}</b> (${RL} 대비 ${sg(f.dms, p2(f.dms))}) = 자금 효과 ${sg(f.fe, p2(f.fe))} + 평가 효과 ${sg(f.ve, p2(f.ve))}`, `${FOCUS} 상품군별 최대 요인: ${esc(b.c)} ${sg(b.v, p2(b.v))} (자기 몫 대비)`); }
+      lines.push(`시장 NAV ${jo(M.N1)} = ${RL} ${jo(M.N0)} + 설정액 ${sj(M.FM)} + 평가 증감 ${sj(M.VM)}`);
+      return { lines, cards: RANKED(k => M.tops[k] && M.tops[k].n1).filter(k => M.tops[k]).map(k => { const t = M.tops[k], b = M.big(t);
+        return { k: esc(k) + ' M/S 변동', d: '자금 효과 = 시장 평균보다 자금을 더(덜) 받은 몫, 평가 효과 = 보유 상품 가격 변동이 시장 평균보다 좋은(나쁜) 몫. ' + DEF.ref, c: A.meta.colors[k], f: k === FOCUS,
+          v: `<span class="${t.dms < -0.005 ? 'neg' : ''}">${U(p2(t.dms).replace('%p', ''), '%p')}</span>`, l1: `자금 ${p2(t.fe)} · 평가 ${p2(t.ve)}`, l2: `최대 요인 ${esc(b.c.replace('금리·단기자금형', '금리·단기'))} ${p2(b.v)}` }; }) };
     },
     type(d) {
       const R = d.rows.slice().sort((a, b) => b.share - a.share), t = R[0], g = d.rows.filter(r => r.sharePy !== null && r.sharePy !== undefined).sort((a, b) => (b.share - b.sharePy) - (a.share - a.sharePy)), up = g[0], dn = g[g.length - 1], ov = d.dom.find(x => x.dom === '해외');
