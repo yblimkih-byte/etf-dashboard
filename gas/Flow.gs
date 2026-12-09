@@ -403,16 +403,23 @@ function msCat_(name, isNew) {
   if (/코스닥150/.test(String(name || ''))) return 3;
   return 4;
 }
+/** agg_설정액월별(월 오름차순)에서 월이 ym 보다 큰 첫 행 번호(없으면 lr + 1) — 셀 1개씩 이분 탐색 */
+function flowRowAfter_(sh, lr, ym) {
+  let lo = 2, hi = lr + 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (ymstr_(sh.getRange(mid, 1).getValue()) > ym) hi = mid; else lo = mid + 1; }
+  return lo;
+}
+/** 'yyyy-MM' 의 전월 */
+function prevYm_(ym) { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return m === 1 ? (y - 1) + '-12' : y + '-' + ('0' + (m - 1)).slice(-2); }
 /** (비교 기준 월, 기준일] 설정액 {code: {f, name, mgr}} + 계산 방식.
  *  agg_설정액월별의 월 합. 기준일이 그 달 마지막 반영일이 아니면(당월 중간 일자 등) 그 달은 일별 원자료로 기준일까지 다시 계산(flowMonth_ 'D') */
 function msFlowSum_(refYm, date, months, st) {
   const out = {}, y1 = ym_(date), add = (c, f, name, mgr) => { const o = out[c] = out[c] || { f: 0, name: '', mgr: '' }; o.f += f; if (name) o.name = name; if (mgr) o.mgr = mgr; };
   const mEnd = (months.find(m => m.ym === y1) || {}).date, full = date === mEnd && !!(st && st.last >= date);
   const sh = sheet_(CFG.SHEET.FLOW_ETF, FLOW.HEADER), lr = sh.getLastRow();
-  if (lr >= 2) {
-    const col = sh.getRange(2, 1, lr - 1, 1).getValues().map(v => ymstr_(v[0]));
-    let i0 = -1, i1 = -1; col.forEach((k, i) => { if (k > refYm && (k < y1 || (full && k === y1))) { if (i0 < 0) i0 = i; i1 = i; } });
-    if (i0 >= 0) sh.getRange(i0 + 2, 1, i1 - i0 + 1, FLOW.HEADER.length).getValues().forEach(r => {
+  if (lr >= 2) {   // 행은 월 오름차순 → (비교 기준 월, 기준일 월] 구간 시작·끝 행을 이분 탐색(A열 5만여 행 전체 읽기 생략)
+    const r0 = flowRowAfter_(sh, lr, refYm), r1 = flowRowAfter_(sh, lr, full ? y1 : prevYm_(y1)) - 1;
+    if (r1 >= r0) sh.getRange(r0, 1, r1 - r0 + 1, FLOW.HEADER.length).getValues().forEach(r => {
       const k = ymstr_(r[0]); if (!(k > refYm && (k < y1 || (full && k === y1)))) return;
       add(padCode_(r[1]), toNum_(r[4]), String(r[2] || ''), String(r[3] || ''));
     });
@@ -443,10 +450,11 @@ function apiFlowMs_(p) {
   const months = aggMarket_(), date = p.date || defaultDate_(months), ref = applyRef_(refDates_(date, months), date, months, p.ref);
   const head = { ready: true, date: date, ref: ref, refLabel: ref.label, unit: 1e8, flowLast: st.last, cats: MS_CATS, tops: [], etf: {} };
   if (!ref.py) return Object.assign(head, { empty: true });
+  const T0 = Date.now(), tm = {}, lap = k => { tm[k] = Date.now() - T0; };
   const ctx = ctx_(), rec = {}, mk = (c, r) => rec[c] || (rec[c] = { code: c, name: String(r.name || ''), mgr: String(r.mgr || ''), n0: 0, n1: 0, f: 0 });
   snapshot_(ref.py).forEach(r => { if (r.nav > 0) mk(r.code, r).n0 = r.nav; });
   snapshot_(date).forEach(r => { if (r.nav > 0) { const o = mk(r.code, r); o.n1 = r.nav; o.name = String(r.name || o.name); o.mgr = String(r.mgr || o.mgr); } });
-  const fs = msFlowSum_(ym_(ref.py), date, months, st);
+  lap('snap'); const fs = msFlowSum_(ym_(ref.py), date, months, st); lap('flow');
   Object.keys(fs.by).forEach(c => { const x = fs.by[c], o = mk(c, x); o.f += x.f; });
   const T = {}, tops = CFG.TOP5.concat(['기타']), z3 = () => MS_CATS.map(() => [0, 0, 0]), M = [0, 0, 0], CM = z3();
   tops.forEach(t => T[t] = { n0: 0, n1: 0, f: 0, n: 0, cat: z3(), list: [] });
@@ -466,5 +474,6 @@ function apiFlowMs_(p) {
     head.tops.push({ top: k, n0: e(t.n0), n1: e(t.n1), f: e(t.f), n: t.n, cat: t.cat.map(a => a.map(e)) });
     head.etf[k] = { up: t.list.slice().sort((a, b) => (b.n1 - b.n0) - (a.n1 - a.n0)).slice(0, 10).map(row), dn: t.list.slice().sort((a, b) => ms(a) - ms(b)).slice(0, 10).map(row) };
   });
-  return Object.assign(head, { mkt: M.map(e), catMkt: CM.map(a => a.map(e)), partial: fs.partial });
+  lap('all');
+  return Object.assign(head, { mkt: M.map(e), catMkt: CM.map(a => a.map(e)), partial: fs.partial, tm: tm });   // tm = 단계별 누적 ms(점검용)
 }
