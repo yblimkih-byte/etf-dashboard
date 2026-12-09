@@ -590,12 +590,12 @@ App.registerTab({
 
     // ① 운용사별 M/S 변동 = 자금 효과 + 평가 효과
     const s1 = A.section(root, '운용사별 M/S 변동 — 자금 효과·평가 효과', [per, 'NAV 증감 = 설정액(자금 유출입) + 평가 증감', 'M/S 변동 = 자금 효과 + 평가 효과']);
-    const G1 = 'NAV(조원)', G2 = 'NAV 증감 구성(조원)', G3 = 'M/S', G4 = 'M/S 변동 요인(%p)';
+    const G1 = 'NAV(조원)', G2 = 'NAV 증감 구성(조원)', G3 = 'M/S', G4 = 'M/S 변동 요인';
     A.div(s1, '', A.table(rk.map(k => M.tops[k]), [
       { h: '운용사', f: r => A.sw(r.top) + r.top, l: 1 },
       { h: RL, g: G1, f: r => A.eok(r.n0) }, { h: '기준일', g: G1, f: r => A.eok(r.n1) }, { h: '증감', g: G1, f: r => A.signed(r.d), cls: r => A.cls(r.d) },
       { h: '설정액', g: G2, f: r => A.signed(r.f), cls: r => A.cls(r.f) }, { h: '평가 증감', g: G2, f: r => A.signed(r.v), cls: r => A.cls(r.v) },
-      { h: RL, g: G3, f: r => A.share(r.s0, 2) }, { h: '기준일', g: G3, f: r => A.share(r.s1, 2) }, { h: '변동(%p)', g: G3, f: r => p2(r.dms), cls: r => c2(r.dms) },
+      { h: RL, g: G3, f: r => A.share(r.s0, 2) }, { h: '기준일', g: G3, f: r => A.share(r.s1, 2) }, { h: '변동', g: G3, f: r => p2(r.dms), cls: r => c2(r.dms) },
       { h: '자금 효과', g: G4, f: r => p2(r.fe), cls: r => c2(r.fe) }, { h: '평가 효과', g: G4, f: r => p2(r.ve), cls: r => c2(r.ve) }
     ], { compact: true, tools: false, attr: r => `data-top="${r.top}"`,
       total: { '운용사': '시장 전체', [G1 + '|' + RL]: A.eok(M.N0), [G1 + '|기준일']: A.eok(M.N1), [G1 + '|증감']: A.signed(M.N1 - M.N0), [G2 + '|설정액']: A.signed(M.FM), [G2 + '|평가 증감']: A.signed(M.VM),
@@ -636,7 +636,7 @@ App.registerTab({
     const cols = (lab) => [{ h: lab, f: r => r.rest ? r.name : nm(r), l: 1 }, { h: '상품군', f: r => r.rest ? '' : r.cat + (r.ix && r.cat === '대표지수' ? ` <small>${r.ix}</small>` : ''), l: 1 },
       { h: RL, g: G1, f: r => r.n0 ? A.eok(r.n0) : '-' }, { h: '기준일', g: G1, f: r => r.n1 ? A.eok(r.n1) : '-' }, { h: '증감', g: G1, f: r => A.signed(r.d), cls: r => A.cls(r.d) },
       { h: '설정액', g: G2, f: r => A.signed(r.f), cls: r => A.cls(r.f) }, { h: '평가 증감', g: G2, f: r => A.signed(r.v), cls: r => A.cls(r.v) },
-      { h: 'M/S 기여(%p)', f: r => p2(r.ms), cls: r => c2(r.ms) }];
+      { h: 'M/S 기여', f: r => p2(r.ms), cls: r => c2(r.ms) }];
     const draw = () => {
       body.innerHTML = '';
       const t = M.tops[sel], n = +st.n || 5; if (!t) return;
@@ -644,7 +644,7 @@ App.registerTab({
       const up = t.up.slice(0, n), S = k => up.reduce((a, r) => a + r[k], 0);
       const rest = { rest: true, name: `나머지 ${A.num(Math.max(0, t.n - up.filter(r => r.n1 > 0).length))}종목 · 상장폐지 포함`, n0: t.n0 - S('n0'), n1: t.n1 - S('n1'), d: t.d - S('d'), f: t.f - S('f'), v: t.v - S('v'), ms: t.dms - S('ms') };
       A.div(body, '', A.table(up.concat([rest]), cols(`NAV 증감 상위 ${n}`), { compact: true, tools: false, attr: r => r.rest ? 'class="ms-rest"' : '',
-        total: { [`NAV 증감 상위 ${n}`]: `합계 ${A.num(t.n)}종목`, [G1 + '|' + RL]: A.eok(t.n0), [G1 + '|기준일']: A.eok(t.n1), [G1 + '|증감']: A.signed(t.d), [G2 + '|설정액']: A.signed(t.f), [G2 + '|평가 증감']: A.signed(t.v), 'M/S 기여(%p)': p2(t.dms) } }));
+        total: { [`NAV 증감 상위 ${n}`]: `합계 ${A.num(t.n)}종목`, [G1 + '|' + RL]: A.eok(t.n0), [G1 + '|기준일']: A.eok(t.n1), [G1 + '|증감']: A.signed(t.d), [G2 + '|설정액']: A.signed(t.f), [G2 + '|평가 증감']: A.signed(t.v), 'M/S 기여': p2(t.dms) } }));
       const dn = t.dn.filter(r => r.ms < -0.005).slice(0, n);
       A.sub(body, `${t.top} M/S를 끌어내린 종목 — M/S 기여 하위 ${n}`);
       if (dn.length) A.div(body, '', A.table(dn, cols('종목명'), { compact: true, tools: false })); else A.div(body, 'empty', 'M/S 기여가 마이너스인 종목 없음');
