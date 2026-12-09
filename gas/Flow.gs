@@ -373,3 +373,107 @@ function apiFlowCheck_(p) {
   const r6 = o => { Object.keys(o).forEach(c => Object.keys(o[c]).forEach(k => { o[c][k] = M6(o[c][k]); })); return o; };
   return alt ? { months: ks, unit: 1e6, U: U, S1: S, V1: r6(V1), V2: r6(V2), DL: r6(DL), NL: r6(NL), names: names } : { months: ks, unit: 1e6, U: U, S1: S, names: names };
 }
+
+// ─────────────────────────── v55: M/S 변동 분석(ETF·상품군) ───────────────────────────
+
+/** v55 상품군(종목명 규칙, 위에서부터 첫 일치)
+ *  대표지수 = KOSPI200·S&P500·나스닥100 추종(핵심) + 같은 지수의 레버리지·인버스·커버드콜·채권혼합 등(관련), 비교 기준 이후 신규 상장 포함
+ *            — KOSPI200 섹터 지수(200 IT·200 금융 등)·S&P500 섹터·배당·동일가중은 제외
+ *  신규상장 = 비교 기준 이후 상장(대표지수 제외) · 금리·단기자금형 = CD·KOFR·SOFR·머니마켓·단기채·전단채 등 · 코스닥150 · 그 외 */
+const MS_CATS = ['대표지수', '신규상장', '금리·단기자금형', '코스닥150', '그 외'];
+const MS_MM_RE = /CD금리|CD1년|KOFR|SOFR|머니마켓|단기채|단기통안|단기특수|단기자금|전단채|초단기|단기금융|금리액티브|금리투자/;
+/** 종목명 → 대표지수 {k: 'KOSPI200'|'S&P500'|'나스닥100', core: 단순 추종 여부} | null. 첫 단어(브랜드)를 떼고 공백 없이 비교 */
+function msIdx_(name) {
+  const s = String(name || '').trim(), i = s.indexOf(' '), rest = (i > 0 ? s.slice(i + 1) : s).replace(/\s+/g, '');
+  if (/^(코스피)?200/.test(rest) && !/^(코스피)?200(IT|금융|중공업|철강|에너지|경기|헬스|건설|생활|커뮤|산업|중소형|동일|가치|고배당|성장|정보|소재|필수|로우볼|모멘텀|퀄리티|ESG|대형|롱|exIT)/i.test(rest))
+    return { k: 'KOSPI200', core: /^(코스피)?200(TR|액티브)?$/.test(rest) };
+  if (/^(레버리지|인버스|인버스2X)(\(합성\))?$/.test(rest)) return { k: 'KOSPI200', core: false };
+  if (/S&P500/i.test(rest)) {
+    if (/동일가중|에너지|헬스|금융|기술|IT|배당|성장|가치|산업|소재|통신|유틸|부동산|필수|경기|모멘텀|퀄리티|로우볼|ESG|탑10|TOP/i.test(rest)) return null;
+    return { k: 'S&P500', core: /^미국S&P500(TR)?(\(H\))?(액티브)?$/.test(rest) };
+  }
+  if (/나스닥100/.test(rest)) return { k: '나스닥100', core: /^미국나스닥100(TR)?(\(H\))?(액티브)?$/.test(rest) };
+  return null;
+}
+/** 상품군 번호(MS_CATS 순서). isNew = 비교 기준 이후 상장 */
+function msCat_(name, isNew) {
+  if (msIdx_(name)) return 0;
+  if (isNew) return 1;
+  if (MS_MM_RE.test(String(name || ''))) return 2;
+  if (/코스닥150/.test(String(name || ''))) return 3;
+  return 4;
+}
+/** agg_설정액월별(월 오름차순)에서 월이 ym 보다 큰 첫 행 번호(없으면 lr + 1) — 셀 1개씩 이분 탐색 */
+function flowRowAfter_(sh, lr, ym) {
+  let lo = 2, hi = lr + 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (ymstr_(sh.getRange(mid, 1).getValue()) > ym) hi = mid; else lo = mid + 1; }
+  return lo;
+}
+/** 'yyyy-MM' 의 전월 */
+function prevYm_(ym) { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return m === 1 ? (y - 1) + '-12' : y + '-' + ('0' + (m - 1)).slice(-2); }
+/** (비교 기준 월, 기준일] 설정액 {code: {f, name, mgr}} + 계산 방식.
+ *  agg_설정액월별의 월 합. 기준일이 그 달 마지막 반영일이 아니면(당월 중간 일자 등) 그 달은 일별 원자료로 기준일까지 다시 계산(flowMonth_ 'D') */
+function msFlowSum_(refYm, date, months, st) {
+  const out = {}, y1 = ym_(date), add = (c, f, name, mgr) => { const o = out[c] = out[c] || { f: 0, name: '', mgr: '' }; o.f += f; if (name) o.name = name; if (mgr) o.mgr = mgr; };
+  const mEnd = (months.find(m => m.ym === y1) || {}).date, full = date === mEnd && !!(st && st.last >= date);
+  const sh = sheet_(CFG.SHEET.FLOW_ETF, FLOW.HEADER), lr = sh.getLastRow();
+  if (lr >= 2) {   // 행은 월 오름차순 → (비교 기준 월, 기준일 월] 구간 시작·끝 행을 이분 탐색(A열 5만여 행 전체 읽기 생략)
+    const r0 = flowRowAfter_(sh, lr, refYm), r1 = flowRowAfter_(sh, lr, full ? y1 : prevYm_(y1)) - 1;
+    if (r1 >= r0) sh.getRange(r0, 1, r1 - r0 + 1, FLOW.HEADER.length).getValues().forEach(r => {
+      const k = ymstr_(r[0]); if (!(k > refYm && (k < y1 || (full && k === y1)))) return;
+      add(padCode_(r[1]), toNum_(r[4]), String(r[2] || ''), String(r[3] || ''));
+    });
+  }
+  let partial = false;
+  if (!full && y1 > refYm) {   // 그 달 1일 ~ 기준일: 일별 원자료
+    const ix = indexMap_(), all = Object.keys(ix).sort(), days = all.filter(d => ym_(d) === y1 && d <= date), prev = all.filter(d => d < y1 + '-01' && d >= CFG.DAILY_FROM).pop();
+    if (days.length) {
+      const maps = flowDailyMaps_(prev ? [prev].concat(days) : days, ix);
+      let start = prev ? maps[prev] : null;
+      if (!start) { const shM = sheet_(CFG.SHEET.RAW_MONTHLY, CFG.RAW_HEADER); start = flowDailyStart_(shM, monthlyMap_(shM)); }
+      const res = flowMonth_([start || {}].concat(days.map(d => maps[d])), 'D');
+      Object.keys(res).forEach(c => add(c, res[c].f, res[c].name, res[c].mgr));
+      partial = true;
+    }
+  }
+  return { by: out, partial: partial };
+}
+/** flowMs {date, ref}: 비교 기준 → 기준일 M/S 변동 분석. 금액 단위 억원(unit, 소수 1자리)
+ *  mkt [N0, N1, F] · tops [{top, n0, n1, f, n}] · catMkt[상품군] = [n0, n1, f] · catTop{운용사: [[n0, n1, f] × 상품군]}
+ *  etf{운용사: {up: NAV 증감 상위 10, dn: M/S 기여(시장 증가율 대비) 하위 10}} 행 = [종목코드, 종목명, 유형, 상품군, n0, n1, 설정액, 상장일|'', 대표지수(KOSPI200·S&P500·나스닥100|'')]
+ *  평가 증감 = NAV 증감 − 설정액(분배금 지급 포함 — 화면에서 계산). 상장폐지 종목은 n1 = 0(직전 순자산 전액 해지) */
+function apiFlowMs_(p) {
+  p = p || {};
+  const P = PropertiesService.getScriptProperties();
+  const st = (() => { try { return JSON.parse(P.getProperty(PROP.FLOW_STATE) || 'null'); } catch (e) { return null; } })();
+  if (!st || !st.last) return { ready: false, fill: (() => { try { return JSON.parse(P.getProperty(PROP.FLOW_FILL) || 'null'); } catch (e) { return null; } })() };
+  const months = aggMarket_(), date = p.date || defaultDate_(months), ref = applyRef_(refDates_(date, months), date, months, p.ref);
+  const head = { ready: true, date: date, ref: ref, refLabel: ref.label, unit: 1e8, flowLast: st.last, cats: MS_CATS, tops: [], etf: {} };
+  if (!ref.py) return Object.assign(head, { empty: true });
+  const T0 = Date.now(), tm = {}, lap = k => { tm[k] = Date.now() - T0; };
+  const ctx = ctx_(), rec = {}, mk = (c, r) => rec[c] || (rec[c] = { code: c, name: String(r.name || ''), mgr: String(r.mgr || ''), n0: 0, n1: 0, f: 0 });
+  snapshot_(ref.py).forEach(r => { if (r.nav > 0) mk(r.code, r).n0 = r.nav; });
+  snapshot_(date).forEach(r => { if (r.nav > 0) { const o = mk(r.code, r); o.n1 = r.nav; o.name = String(r.name || o.name); o.mgr = String(r.mgr || o.mgr); } });
+  lap('snap'); const fs = msFlowSum_(ym_(ref.py), date, months, st); lap('flow');
+  Object.keys(fs.by).forEach(c => { const x = fs.by[c], o = mk(c, x); o.f += x.f; });
+  const T = {}, tops = CFG.TOP5.concat(['기타']), z3 = () => MS_CATS.map(() => [0, 0, 0]), M = [0, 0, 0], CM = z3();
+  tops.forEach(t => T[t] = { n0: 0, n1: 0, f: 0, n: 0, cat: z3(), list: [] });
+  Object.keys(rec).forEach(c => {
+    const o = rec[c]; if (!o.n0 && !o.n1 && !o.f) return;
+    const g = groupOf_({ code: c, name: o.name, mgr: o.mgr }, ctx), t = T[g.top] || T['기타'], ld = listDdOf_(c, ctx);
+    const isNew = !o.n0 && o.n1 > 0, ci = msCat_(o.name, isNew), ix = msIdx_(o.name);
+    o.f2 = g.f2; o.ci = ci; o.ld = isNew ? (ld && ld > ref.py ? ld : '신규') : ''; o.ix = ix ? ix.k : '';
+    t.n0 += o.n0; t.n1 += o.n1; t.f += o.f; if (o.n1 > 0) t.n++;
+    [t.cat[ci], CM[ci], M].forEach(a => { a[0] += o.n0; a[1] += o.n1; a[2] += o.f; });
+    t.list.push(o);
+  });
+  const g = M[0] ? (M[1] - M[0]) / M[0] : 0, e = eok1_, row = o => [o.code, o.name, o.f2, o.ci, e(o.n0), e(o.n1), e(o.f), o.ld, o.ix];
+  const ms = o => (o.n1 - o.n0) - g * o.n0;
+  tops.forEach(k => {
+    const t = T[k];
+    head.tops.push({ top: k, n0: e(t.n0), n1: e(t.n1), f: e(t.f), n: t.n, cat: t.cat.map(a => a.map(e)) });
+    head.etf[k] = { up: t.list.slice().sort((a, b) => (b.n1 - b.n0) - (a.n1 - a.n0)).slice(0, 10).map(row), dn: t.list.slice().sort((a, b) => ms(a) - ms(b)).slice(0, 10).map(row) };
+  });
+  lap('all');
+  return Object.assign(head, { mkt: M.map(e), catMkt: CM.map(a => a.map(e)), partial: fs.partial, tm: tm });   // tm = 단계별 누적 ms(점검용)
+}

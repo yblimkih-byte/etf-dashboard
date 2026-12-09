@@ -55,7 +55,7 @@ function stableStr_(p) { p = p || {}; return '{' + Object.keys(p).sort().filter(
 
 /** v24: 캐시 버전 — 기준일이 있는 조회는 '그 기준일 이하 월'이 바뀐 경우에만 무효화(MONTH_VER), 그 밖(meta·race 등)은 적재·집계마다 무효화(CACHE_VER).
  *  → 10월 일자 적재 뒤에도 기본 기준일(전월말 9월) 조회는 캐시 유지. 기준일 조회의 결과는 그 기준일 이하 월의 자료로만 계산됨(Api.gs 각 핸들러) */
-const DATE_SCOPED_ = { overview: 'date', byMgr: 'date', byType: 'date', treemap: 'date', shares: 'date', topEtf: 'date', newListings: 'date', turnover: 'to', theme: 'date' };
+const DATE_SCOPED_ = { overview: 'date', byMgr: 'date', byType: 'date', treemap: 'date', shares: 'date', topEtf: 'date', newListings: 'date', turnover: 'to', theme: 'date', flowMs: 'date' };   // v55: flowMs
 function verFor_(action, params, P) {
   // 전역 버전에는 현재 월(KST)을 붙임: meta 의 기본 기준일(전월말)·기준일 없는 조회는 날짜에 따라 달라지므로 월이 바뀌면 새로 계산(예열이 보존 기간을 계속 연장해도)
   const g = ((P && P[PROP.CACHE_VER]) || '0') + '.' + curYm_(), f = DATE_SCOPED_[action], d = f && params ? String(params[f] || '') : '';
@@ -204,7 +204,8 @@ const ACTIONS = {
   buzz: p => apiBuzz_(p),         // v29: 관심도 (Buzz.gs)
   flows: p => apiFlows_(p),       // v42: 설정액(자금 유출입)·평가 증감 월별 시계열 (Flow.gs)
   flowTop: p => apiFlowTop_(p),   // v42: 월별 설정 상위·해지 상위 ETF
-  flowCheck: p => apiFlowCheck_(p)   // v42: 점검용(ETF별 월 설정액, 산식 2종) — 외부 자료 대조
+  flowCheck: p => apiFlowCheck_(p),   // v42: 점검용(ETF별 월 설정액, 산식 2종) — 외부 자료 대조
+  flowMs: p => apiFlowMs_(p)          // v55: M/S 변동 분석 — 운용사·상품군·ETF별 NAV 증감 = 설정액 + 평가 증감, M/S 기여 (Flow.gs)
 };
 
 // ─────────────────────────── 공통 ───────────────────────────

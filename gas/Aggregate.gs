@@ -433,6 +433,7 @@ function warmAll() {
     list.push(['flows', {}]);   // v42: 설정액(운용사별·유형별 NAV·요약 탭)
     [m.defaultDate || '', latest || ''].filter((d, i, a) => a.indexOf(d) === i).forEach(d => {   // v43: 첫 화면 기본 선택 — 운용사 탭 한투 · 유형 탭 첫 유형 (+ 선택 해제 시 전체)
       const y = ym_(d); list.push(['flowTop', { ym: y }], ['flowTop', { ym: y, top: '한투' }], ['flowTop', { ym: y, f2: CFG.TYPE_ORDER[0] }]);
+      if (d) list.push(['flowMs', { date: d, ref: 'py' }]);   // v55: M/S 변동 분석 첫 화면(비교 기준 전년말)
     });
     list.forEach(x => {
       if (Date.now() - t0 > limit) { left++; return; }

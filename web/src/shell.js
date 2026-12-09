@@ -51,7 +51,8 @@
     shares: '<path d="M3 3v18h18"/><path d="M7 16h8M7 11h12M7 6h5"/>', top: '<path d="M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>',
     new: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>', turnover: '<path d="M8 3L4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/>',
     theme: '<path d="M12 3v18M3 12h18"/><circle cx="7.5" cy="7.5" r="2"/><circle cx="16.5" cy="8" r="2.5"/><circle cx="8" cy="16.5" r="1.5"/><circle cx="16.5" cy="16.5" r="3"/>',
-    holders: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6M11 8v6"/>', buzz: '<path d="M3 12h4l3-8 4 16 3-8h4"/>' };
+    holders: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6M11 8v6"/>', buzz: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+    msx: '<path d="M3 20h18"/><path d="M6 16v-5M11 16V8M16 16v-3"/><path d="M14 5l3 3 3-3"/>' };   // v55: M/S 변동 분석
   const init0 = A.init;
   A.init = function () {
     this.tabs.forEach(t => { const r0 = t.render; t.render = function (d, view, a) { r0.call(t, d, view, a);
